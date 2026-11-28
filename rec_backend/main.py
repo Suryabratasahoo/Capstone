@@ -2,14 +2,31 @@ import sys
 import argparse
 from data_processor import load_and_process_data
 from recommender import RouteRecommender
+from roberta_sentiment import RobertaAspectSentimentAnalyzer
 
 def main():
     parser = argparse.ArgumentParser(description="Route Recommendation API/CLI")
     parser.add_argument('--query', type=str, help="Search query for routes (e.g. 'clean and fast')")
     parser.add_argument('--train-number', type=int, help="Get rating for a specific train number")
     parser.add_argument('--top-n', type=int, default=3, help="Number of routes to return")
+    parser.add_argument('--roberta-eval', type=str, help="Evaluate a raw review using RoBERTa Aspect-Based Sentiment Analysis")
     
     args = parser.parse_args()
+
+    if args.roberta_eval:
+        print("Initializing RoBERTa ABSA Analyzer...")
+        analyzer = RobertaAspectSentimentAnalyzer()
+        res = analyzer.analyze_aspects(args.roberta_eval)
+        print("\n" + "=" * 65)
+        print(f"RoBERTa ABSA Evaluation: \"{args.roberta_eval}\"")
+        print("=" * 65)
+        print(f"Overall Sentiment: {res['overall_sentiment']:+.2f} ({res['overall_label'].upper()})")
+        print(f"Highlights       : {res['highlights']}")
+        print("\nAspect Breakdown:")
+        for k, v in res['aspects'].items():
+            print(f" - {v['aspect']:<24}: {v['tag']} (Polarity: {v['polarity']:+.2f}, Conf: {v['confidence']:.1%})")
+        print("=" * 65)
+        sys.exit(0)
     
     print("Initializing Recommender System...")
     try:

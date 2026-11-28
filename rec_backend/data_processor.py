@@ -4,6 +4,14 @@ import os
 import joblib
 import nltk
 from collections import Counter
+import re
+
+# Import RoBERTa Aspect-Based Sentiment Analysis module
+try:
+    from roberta_sentiment import RobertaAspectSentimentAnalyzer
+    _ROBERTA_ANALYZER = RobertaAspectSentimentAnalyzer()
+except Exception:
+    _ROBERTA_ANALYZER = None
 
 # Ensure NLTK resources are available
 try:
@@ -72,14 +80,22 @@ ASPECT_DEFINITIONS = {
     }
 }
 
-def extract_keywords(text, top_n=3):
+def extract_keywords(text, top_n=3, use_roberta=True):
     """
-    Aspect-Based Sentiment Analysis (ABSA) for transit reviews.
+    Aspect-Based Sentiment Analysis (ABSA) for transit reviews using RoBERTa pipeline.
     Extracts high-signal operational transit highlights (Cleanliness, Punctuality,
     Food, Amenities, Staff) based on passenger sentiment instead of raw arbitrary tokens.
     """
     if not isinstance(text, str) or not text.strip():
         return ["Punctual Service", "Clean Coaches", "Comfortable Journey"][:top_n]
+
+    if use_roberta and _ROBERTA_ANALYZER is not None:
+        try:
+            res = _ROBERTA_ANALYZER.analyze_aspects(text, top_n=top_n)
+            if res.get("highlights"):
+                return res["highlights"]
+        except Exception:
+            pass
         
     sentences = []
     for s in re.split(r"[.!?;\n]+", text):

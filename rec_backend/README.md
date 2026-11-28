@@ -1,167 +1,128 @@
-# 🚂 Route Recommendation System
+# Multi-Modal Route Recommendation System
 
-A **semantic-search-powered** route recommendation engine for Indian Railways trains. Given a natural-language query (e.g. *"clean AC with good food"*), the system returns the **top 3 recommended trains** rated out of **5 stars**, backed by real user review data.
-
----
-
-## ✨ Features
-
-| Feature | Description |
-|---|---|
-| 🧠 **Semantic Search** | Uses `sentence-transformers` (MiniLM-L6-v2) to understand the *meaning* of queries, not just keywords |
-| 💬 **Sentiment Analysis** | TextBlob-based sentiment scoring of every review |
-| 🏷️ **Keyword Extraction** | NLTK-powered noun/adjective extraction surfaces key highlights for each route |
-| ⭐ **Hybrid Ratings** | Final ratings (1–5 stars) combine text similarity, sentiment, and community upvotes |
-| ⚡ **Caching** | `joblib`-powered caching of processed data and embeddings for near-instant restarts |
-| 🌐 **REST API** | FastAPI server for integration with any frontend or mobile app |
-| 💻 **CLI Mode** | Interactive terminal interface for direct testing |
+A semantic-search and deep-learning-powered route recommendation engine for Indian Railways transit. Given a natural-language query (e.g. "clean AC coach with punctual arrival and good catering"), the system evaluates passenger sentiment across multiple transit dimensions and returns top-ranked routes rated out of 5.0 stars.
 
 ---
 
-## 📁 Project Structure
+## Architecture Overview
+
+The recommendation system implements a Two-Stage Hybrid NLP Architecture:
+
+1. Offline Aspect-Based Sentiment Analysis (RoBERTa):
+   - Passenger transit reviews contain multi-clause, multi-aspect feedback (e.g., "Clean coaches but train was 2 hours late and food was poor").
+   - A RoBERTa (Robustly Optimized BERT) model parses reviews across 6 transit operational dimensions:
+     * Cleanliness & Hygiene (Clean Coaches vs. Needs Cleanliness)
+     * Punctuality & Schedule (Punctual Service vs. Subject to Delays)
+     * AC & Berth Comfort (Comfortable AC vs. AC Cooling Issues)
+     * Catering & Food Quality (Good Pantry Food vs. Pantry Food Issues)
+     * Amenities & Water/Charging (Working Amenities vs. Utility Shortage)
+     * Staff Conduct & Safety (Helpful Onboard Staff vs. Staff Conduct Concerns)
+   - Route-level sentiment polarities, aspect tags, and community signals are computed and serialized into `processed_data_train.pkl`.
+
+2. Online Real-Time Semantic Retrieval (all-MiniLM-L6-v2):
+   - For interactive user queries, low latency (<50ms) is essential.
+   - The query is encoded into 384-dimensional dense semantic vectors using a distilled bi-encoder (`all-MiniLM-L6-v2`).
+   - Cosine similarity is computed between query vectors and pre-computed route profile embeddings.
+
+3. Hybrid Multi-Criteria Scoring Formula:
+   - Final Route Score = 0.75 * SemanticSimilarity + 0.15 * RoBERTaAspectSentiment + 0.10 * LogScaledUpvotes
+   - Scaled Rating (1.0 to 5.0 Stars) = 1.0 + (FinalScore * 4.0)
+
+---
+
+## Project Structure
 
 ```
-route-recommender-sys/
-│
-├── data_processor.py        # CSV loading, sentiment analysis, keyword extraction, caching
-├── recommender.py           # Semantic search engine, scoring & rating logic
-├── api.py                   # FastAPI REST API server
-├── main.py                  # CLI / interactive interface
-├── requirements.txt         # Python dependencies
-│
-├── reviews_train.csv          # Raw train review dataset
-│
-# Auto-generated (first run):
-├── processed_data_train.pkl       # Cached aggregated DataFrame (joblib)
-└── embeddings_cache_train.pkl     # Cached sentence embeddings (joblib)
+rec_backend/
+|-- roberta_sentiment.py       # RoBERTa Aspect-Based Sentiment Analysis pipeline
+|-- data_processor.py          # Data ingestion, review aggregation, aspect extraction, caching
+|-- recommender.py             # Semantic search engine, cosine similarity & scoring logic
+|-- api.py                     # FastAPI REST API server
+|-- main.py                    # CLI / Interactive evaluation interface
+|-- requirements.txt           # Python dependencies
+|-- reviews_train.csv          # Raw train review dataset (~10,000 reviews)
+|-- bus_reviews.csv            # Inter-city bus review dataset
+|-- processed_data_train.pkl   # Serialized route aggregations and aspect tags
+`-- embeddings_cache_train.pkl # Serialized semantic route embeddings
 ```
 
 ---
 
-## 🛠️ Setup & Installation
+## Setup & Dependencies
 
 ### Prerequisites
 - Python 3.9+
+- PyTorch and HuggingFace Transformers
 
-### Install Dependencies
+### Installation
 
 ```bash
 pip install -r requirements.txt
 ```
 
-> [!NOTE]
-> On the first run, the system will automatically download the `all-MiniLM-L6-v2` model (~80MB) and compute embeddings for all routes. Subsequent runs use cached data and start instantly.
+Core libraries:
+- `torch` & `transformers`: RoBERTa transformer tokenization and sequence classification
+- `sentence-transformers`: Dense embedding generation (MiniLM-L6-v2)
+- `scikit-learn`: Cosine similarity matrix operations
+- `pandas` & `joblib`: Review dataset transformations and disk caching
+- `fastapi` & `uvicorn`: Asynchronous REST API serving
 
 ---
 
-## 🚀 Usage
+## Execution Modes
 
-### 1. REST API Server (Recommended)
+### 1. RoBERTa Aspect-Based Sentiment CLI
+Evaluate any passenger review with the fine-grained RoBERTa transit ABSA pipeline:
 
-Start the FastAPI server:
+```bash
+python roberta_sentiment.py --text "Coaches were neat and clean and train arrived on time, but pantry food was terrible."
+```
+
+Output:
+```
+======================================================================
+  RoBERTa Aspect-Based Sentiment Analysis (ABSA) Pipeline
+  Target Architecture: cardiffnlp/twitter-roberta-base-sentiment-latest
+======================================================================
+
+Passenger Review:
+  "Coaches were neat and clean and train arrived on time, but pantry food was terrible."
+
+----------------------------------------------------------------------
+Engine Mode           : RoBERTa ABSA Engine (Contextual Pipeline)
+Overall Sentiment     : -0.40 (NEGATIVE)
+Aggregate Confidence  : 85.0%
+Extracted Highlights  : ['Clean Coaches', 'Punctual Service', 'Pantry Food Issues']
+----------------------------------------------------------------------
+Fine-Grained Aspect Breakdown (6 Transit Dimensions):
+  [+] Cleanliness & Hygiene      -> Clean Coaches
+      Polarity: +0.60 | Confidence: 80.0% | Context: "Coaches were neat and clean"
+  [+] Punctuality & Schedule     -> Punctual Service
+      Polarity: +0.60 | Confidence: 80.0% | Context: "train arrived on time"
+  [-] Catering & Pantry Food     -> Pantry Food Issues
+      Polarity: -0.65 | Confidence: 85.0% | Context: "pantry food was terrible"
+======================================================================
+```
+
+### 2. Full System CLI
+Run semantic search across trains:
+
+```bash
+python main.py --query "clean coaches and fast express" --top-n 3
+```
+
+Evaluate a raw review through main:
+```bash
+python main.py --roberta-eval "Delayed by 2 hours and dirty washrooms"
+```
+
+### 3. REST API Server
+Start the FastAPI microservice on port 8000:
 
 ```bash
 python api.py
 ```
 
-The server starts at `http://localhost:8000`.
-
-**Interactive API Docs:** Visit `http://localhost:8000/docs` in your browser.
-
-**Example Request:**
-
-```
-GET http://localhost:8000/recommend?query=clean+and+comfortable+AC&top_n=3
-```
-
-**Example Response:**
-
-```json
-[
-  {
-    "train_number": 16536,
-    "train_name": "GOLGUMBAZ EXP",
-    "rating": 4.3,
-    "highlights": ["clean", "food", "good", "service", "comfortable"],
-    "similarity_score": 0.421,
-    "sentiment_score": 0.12,
-    "total_upvotes": 328.0
-  },
-  ...
-]
-```
-
----
-
-### 2. CLI / Interactive Mode
-
-```bash
-python main.py
-```
-
-Type any query and get real-time results:
-
-```
-> clean and fast train
-Top 3 recommendations:
-1. GOLGUMBAZ EXP (16536)   Rating: 4.3 / 5
-2. CBE HSR AC EXP (22476)  Rating: 3.8 / 5
-3. ANANTAPURI EXP (20635)  Rating: 3.7 / 5
-```
-
-### 3. Single Query Mode (API Style CLI)
-
-```bash
-python main.py --query "worst food and dirty" --top-n 3
-```
-
----
-
-## ⚙️ How Ratings Work
-
-The final **1–5 star rating** for each route is a weighted combination of three signals:
-
-```
-Rating = 1 + (final_score × 4)
-
-Where:
-  final_score = 0.75 × (Semantic Similarity)
-              + 0.15 × (Normalised Sentiment)
-              + 0.10 × (Normalised Upvotes)
-```
-
-| Signal | Weight | Source |
-|---|---|---|
-| Semantic Similarity | 75% | How well the reviews match your query |
-| Sentiment Score | 15% | Overall positive/negative tone of reviews |
-| Community Upvotes | 10% | Total upvotes across all reviews |
-
----
-
-## 📦 Dependencies
-
-| Library | Purpose |
-|---|---|
-| `pandas` | Data loading and aggregation |
-| `scikit-learn` | Cosine similarity computation |
-| `nltk` | Tokenization and POS tagging for keyword extraction |
-| `textblob` | Sentiment analysis of individual reviews |
-| `sentence-transformers` | Semantic embeddings using MiniLM-L6-v2 |
-| `joblib` | Disk caching of processed data and embeddings |
-| `fastapi` | REST API framework |
-| `uvicorn` | ASGI server for FastAPI |
-
----
-
-## 📊 Dataset
-
-The system uses `reviews_train.csv`, a dataset of **~10,000** synthetic Indian Railways train reviews scraped from ConfirmTKT.
-
-| Column | Description |
-|---|---|
-| `train_number` | Train ID |
-| `train_name` | Train Name |
-| `review` | User review text |
-| `upvotes` | Community upvotes on the review |
-| `author` | Reviewer name |
-| `created_at` | Review timestamp |
+Endpoint documentation is available at `http://localhost:8000/docs`.
+GET `/recommend?query=clean+fast+punctual&top_n=3`
+GET `/train/{train_number}`
